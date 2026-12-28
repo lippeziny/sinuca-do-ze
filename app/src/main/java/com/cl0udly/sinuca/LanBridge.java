@@ -42,6 +42,10 @@ public final class LanBridge {
     private Socket socket;
     private int gen = 0;
 
+    public LanBridge(WebView web) {
+        this.web = web;
+    }
+
     private static Thread daemon(Runnable r, String name) {
         Thread t = new Thread(r, name);
         t.setDaemon(true);
