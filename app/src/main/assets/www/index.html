@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#120a06">
+<title>Sinuca do Zé</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="gl"></canvas>
+
+  <div id="hud" class="hide">
+    <div id="hud-top">
+      <button id="btn-menu" class="chip" aria-label="menu">&#9776;</button>
+      <div id="score">
+        <div id="p0" class="pchip"><span class="pname"></span><span class="pgrp"></span><span class="pscore"></span></div>
+        <span class="x">&times;</span>
+        <div id="p1" class="pchip"><span class="pname"></span><span class="pgrp"></span><span class="pscore"></span></div>
+      </div>
+      <div id="hud-btns">
+        <button id="btn-cam" class="chip">C&acirc;mera: Mesa</button>
+        <button id="btn-assist" class="chip">Mira: Normal</button>
+      </div>
+    </div>
+    <div id="turn-bar"><span id="turn-text"></span></div>
+
+    <div id="spin-box" class="panel hide">
+      <canvas id="spin-pad" width="240" height="240"></canvas>
+      <div class="row2">
+        <button id="btn-spin-center" class="mini">centro</button>
+        <button id="btn-cue" class="mini">Taco</button>
+      </div>
+    </div>
+
+    <div id="nudge" class="hide">
+      <button id="nudge-l" class="mini big">&#9664;</button>
+      <button id="nudge-r" class="mini big">&#9654;</button>
+    </div>
+
+    <div id="power-box" class="panel hide">
+      <div id="power-track"><div id="power-fill"></div><div id="power-knob"></div></div>
+      <span id="power-val">55%</span>
+    </div>
+
+    <button id="btn-shoot" class="shoot hide">TACAR</button>
+  </div>
+
+  <div id="lane" class="hide"><span id="lane-text"></span></div>
+  <div id="toast"></div>
+  <div id="screen" class="hide"></div>
+  <div id="rotate"><div><p>Vire o celular para o modo paisagem</p><button class="btn" onclick="document.getElementById('rotate').classList.add('off')">Continuar assim</button></div></div>
+</div>
+<script type="module" src="./js/game.js"></script>
+</body>
+</html>

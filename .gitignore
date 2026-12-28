@@ -1,0 +1,11 @@
+.gradle/
+app/build/
+build/
+local.properties
+dist/
+*.iml
+.idea/
+app/debug.keystore
+*.apk
+*.idsig
+node_modules/
