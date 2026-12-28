@@ -4,6 +4,10 @@
   "type": "module",
   "description": "Sinuca do Ze - 3D Brazilian bar pool for Android (WebView + Three.js), LAN multiplayer, real billiards physics",
   "scripts": {
-    "test": "node test/run.mjs"
+    "test": "node test/run.mjs",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

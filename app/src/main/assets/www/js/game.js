@@ -15,7 +15,7 @@ const CAM_LABEL = { mesa: 'Mesa', topo: 'Topo', jogador: 'Jogador' };
 const ASSIST_LABEL = { normal: 'Normal', reduzida: 'Reduzida', dificil: 'Difícil' };
 const LS_KEY = 'sinuca-do-ze.settings';
 const LAN_PORT = 40777;
-const DEFAULTS = { assist: 'normal', cam: 'mesa', cue: 'casa', cpu: 'medio', sound: true, vibrate: true, name: 'Você' };
+const DEFAULTS = { assist: 'normal', cam: 'mesa', cue: 'casa', cpu: 'medio', sound: true, vibrate: true, name: 'Você', seed: 7 };
 
 function loadCfg() {
   try {
@@ -28,6 +28,7 @@ function loadCfg() {
     if (!['facil', 'medio', 'dificil'].includes(out.cpu)) out.cpu = DEFAULTS.cpu;
     out.sound = !!out.sound; out.vibrate = !!out.vibrate;
     out.name = cleanName(out.name, DEFAULTS.name);
+    out.seed = Math.max(1, Math.min(999999, (out.seed | 0) || DEFAULTS.seed));
     return out;
   } catch (e) {
     return { ...DEFAULTS };
@@ -986,6 +987,16 @@ function handleAction(act) {
         cpuIdx: 1, cpuLevel: cfg.cpu,
       });
       break;
+    case 'regen': {
+      const el = $('set-seed');
+      let seed = el ? parseInt(el.value, 10) : cfg.seed;
+      if (!Number.isFinite(seed)) seed = cfg.seed;
+      cfg.seed = Math.max(1, Math.min(999999, Math.floor(seed)));
+      saveCfg();
+      if (scene) scene.regenerate(cfg.seed);
+      rerenderKeepScroll();
+      break;
+    }
     case 'settings': openOverlay('settings'); break;
     case 'help': openOverlay('help'); break;
     case 'cues': openOverlay('cues'); break;
@@ -1073,6 +1084,7 @@ function bindUi() {
     if (t.id === 'name0') G.tempNames[0] = t.value;
     else if (t.id === 'name1') G.tempNames[1] = t.value;
     else if (t.id === 'set-name') { cfg.name = t.value.slice(0, 12); saveCfg(); }
+    else if (t.id === 'set-seed') { const n = parseInt(t.value, 10); if (Number.isFinite(n)) { cfg.seed = Math.max(1, Math.min(999999, n)); saveCfg(); } }
     else if (t.id === 'lan-ip') { G.lanUi.ip = t.value; }
   });
 }
@@ -1084,7 +1096,11 @@ function onResize() {
 function boot() {
   cfg = loadCfg();
   sfx.setEnabled(cfg.sound);
-  scene = new Scene3D($('gl'));
+  scene = new Scene3D($('gl'), cfg.seed);
+  scene.onCityEvent = (type, data) => {
+    if (type === 'car') sfx.passBy(data.pan, data.speed);
+    else if (type === 'gull') sfx.gull(data.pan);
+  };
   scene.setCueStyle(cfg.cue);
   scene.setCameraMode(cfg.cam);
   onResize();

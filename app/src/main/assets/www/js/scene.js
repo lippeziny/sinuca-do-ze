@@ -2,6 +2,52 @@
 import * as THREE from './three.module.min.js';
 import { R, L, W, POCKETS } from './physics.js';
 import { TABLE_Y, FRAME, wx, wz, buildRoom, buildTable } from './room.js';
+import { buildTrimAtlas, makeSharedTextures, buildSky, disposeObject } from './proc.js';
+import { buildCity } from './city.js';
+import { PostFX } from './fx.js';
+
+// PCSS: replace three's PCF-soft branch with a blocker search + variable penumbra. Runs before any material compiles.
+let _pcssOn = false;
+function patchPCSS() {
+  if (_pcssOn) return;
+  _pcssOn = true;
+  try {
+    const c = THREE.ShaderChunk.shadowmap_pars_fragment;
+    const a = c.indexOf('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )');
+    const b = c.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )');
+    if (a < 0 || b <= a) return;
+    const block = `#elif defined( SHADOWMAP_TYPE_PCF_SOFT )
+		vec2 pcssTexel = vec2( 1.0 ) / shadowMapSize;
+		float pcssSearch = max( 3.0, shadowRadius * 4.0 );
+		float pcssSum = 0.0;
+		float pcssBlockers = 0.0;
+		for ( int i = 0; i < 16; i ++ ) {
+			float fi = float( i );
+			float ang = fi * 2.39996323;
+			float rad = sqrt( ( fi + 0.5 ) / 16.0 ) * pcssSearch;
+			vec2 off = vec2( cos( ang ), sin( ang ) ) * rad * pcssTexel;
+			float d = unpackRGBAToDepth( texture2D( shadowMap, shadowCoord.xy + off ) );
+			if ( d < shadowCoord.z ) { pcssSum += d; pcssBlockers += 1.0; }
+		}
+		if ( pcssBlockers < 0.5 ) {
+			shadow = 1.0;
+		} else {
+			float pcssDist = shadowCoord.z - pcssSum / pcssBlockers;
+			float pcssPen = clamp( pcssDist * shadowRadius * 26.0, 1.0, 16.0 );
+			float pcssLit = 0.0;
+			for ( int i = 0; i < 16; i ++ ) {
+				float fi = float( i );
+				float ang = fi * 2.39996323 + 1.7;
+				float rad = sqrt( ( fi + 0.5 ) / 16.0 ) * pcssPen;
+				vec2 off = vec2( cos( ang ), sin( ang ) ) * rad * pcssTexel;
+				pcssLit += texture2DCompare( shadowMap, shadowCoord.xy + off, shadowCoord.z );
+			}
+			shadow = pcssLit / 16.0;
+		}
+	`;
+    THREE.ShaderChunk.shadowmap_pars_fragment = c.slice(0, a) + block + c.slice(b);
+  } catch (e) { /* falls back to stock PCF soft */ }
+}
 
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const X_AXIS = V3(1, 0, 0);
@@ -106,23 +152,33 @@ function setArrow(arrow, x0, z0, x1, z1, width = 0.016) {
 }
 
 export class Scene3D {
-  constructor(canvas) {
+  constructor(canvas, seed = 7) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.seed = (seed | 0) || 7;
+    patchPCSS();
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false, stencil: false });
+    this.renderer.setPixelRatio(1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(42, 2, 0.02, 60);
+    this.camera = new THREE.PerspectiveCamera(42, 2, 0.04, 140);
+    this.camera.layers.enable(1);
+    this.camera.layers.enable(2);
     this.scene.add(this.camera);
-    this.w = 1; this.h = 1; this.time = 0; this.topoDist = 3.2;
+    this.w = 1; this.h = 1; this.iw = 0; this.ih = 0; this.time = 0; this.topoDist = 3.2;
 
-    this.room = buildRoom(this.scene, this.renderer);
-    this.table = buildTable(this.scene);
+    this.shared = makeSharedTextures();
+    this.fx = new PostFX(this.renderer, this.scene, this.camera);
+    this.fx.refraction = true;
+    this._ballVelGeo = new THREE.SphereGeometry(R, 8, 6);
+    this._carVelGeo = new THREE.BoxGeometry(4.4, 1.5, 1.9);
+    this.onCityEvent = null;
+    this.envRT = null; this.sky = null; this.atlas = null; this.room = null; this.city = null; this.sun = null;
 
     this.menuIdle = false;
     this.camMode = 'mesa';
@@ -136,10 +192,73 @@ export class Scene3D {
     this.headOn = false;
     this.cuePos = { x: L / 4, y: W / 2 };
 
+    this.table = buildTable(this.scene);
     this._buildBalls();
     this._buildCue();
     this._buildAim();
     this._buildParticles();
+    this._buildWorld(this.seed);
+    this.fx.setSize(2, 2);
+  }
+
+  _buildWorld(seed) {
+    const scene = this.scene, fx = this.fx;
+    this.atlas = buildTrimAtlas(seed);
+    this.sky = buildSky(seed);
+    try {
+      const pm = new THREE.PMREMGenerator(this.renderer);
+      this.envRT = pm.fromEquirectangular(this.sky.texture);
+      pm.dispose();
+      scene.environment = this.envRT.texture;
+      scene.environmentIntensity = 0.5;
+    } catch (e) { this.envRT = null; scene.environment = null; }
+    scene.background = this.sky.texture;
+    scene.fog = new THREE.FogExp2(this.sky.fogColor.getHex(), 0.013);
+
+    const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+    sun.color.setRGB(this.sky.sunColor[0], this.sky.sunColor[1], this.sky.sunColor[2]);
+    sun.position.copy(this.sky.sunDir).multiplyScalar(60);
+    this.sun = sun;
+    scene.add(sun);
+
+    this.room = buildRoom(scene, this.renderer, { atlas: this.atlas, shared: this.shared, seed });
+    this.city = buildCity(scene, {
+      seed, shared: this.shared, planar: fx.planar, trimAtlas: this.atlas,
+      sunDir: this.sky.sunDir, sunColor: this.sky.sunColor,
+      onEvent: (type, data) => { if (this.onCityEvent) this.onCityEvent(type, data); },
+    });
+
+    fx.clearMovers();
+    for (const st of this.ballViews) fx.addMover(st.mesh, this._ballVelGeo);
+    for (const c of this.city.cars) fx.addMover(c.lod, this._carVelGeo);
+    this._syncGlass();
+  }
+
+  _syncGlass() {
+    if (!this.room) return;
+    const fx = this.fx;
+    const refr = fx.rtRefr ? fx.rtRefr.texture : null;
+    for (const gm of this.room.glassMats) {
+      gm.uniforms.tRefr.value = refr;
+      gm.uniforms.uRes.value.set(fx.w || 1, fx.h || 1);
+    }
+  }
+
+  // Rebuild the street + bar from a new seed, keeping the table and all game objects.
+  regenerate(seed) {
+    this.seed = (seed | 0) || 7;
+    const scene = this.scene;
+    if (this.city) { scene.remove(this.city.group); disposeObject(this.city.group); this.city = null; }
+    if (this.room) { scene.remove(this.room.group); disposeObject(this.room.group); this.room = null; }
+    if (this.sun) { scene.remove(this.sun); this.sun = null; }
+    if (this.envRT) { this.envRT.dispose(); this.envRT = null; }
+    if (this.sky) { this.sky.texture.dispose(); this.sky = null; }
+    if (this.atlas) {
+      for (const t of [this.atlas.map, this.atlas.ormMap, this.atlas.normalMap, this.atlas.heightMap]) if (t) t.dispose();
+      this.atlas = null;
+    }
+    this._buildWorld(this.seed);
+    this.fx.planarDirty = true;
   }
 
   _buildBalls() {
@@ -284,9 +403,17 @@ export class Scene3D {
 
   resize(w, h) {
     this.w = Math.max(1, w); this.h = Math.max(1, h);
-    this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scale = Math.min(1, 1024 / (this.w * dpr));
+    const iw = Math.max(2, Math.round(this.w * dpr * scale));
+    const ih = Math.max(2, Math.round(this.h * dpr * scale));
+    this.iw = iw; this.ih = ih;
+    this.renderer.setSize(iw, ih, false);
+    this.camera.aspect = this.w / this.h;
     this.camera.updateProjectionMatrix();
+    this.fx.setSize(iw, ih);
+    this.fx.focus = 2.0;
+    this._syncGlass();
     const tanV = Math.tan((38 * Math.PI / 180) / 2);
     const needX = (L + 2 * FRAME + 0.14) / 0.96;
     const needZ = (W + 2 * FRAME + 0.16) / 0.72;
@@ -484,6 +611,19 @@ export class Scene3D {
       this.camera.updateProjectionMatrix();
     }
 
+    this.renderer.shadowMap.needsUpdate = true;
+    if (this.city) {
+      this.city.update(dt, time, this.camera);
+      this.city.cull(this.camera);
+    }
+    if (this.room) this.room.update(dt, time);
+    this._syncGlass();
+    const fx = this.fx;
+    fx.time = time;
+    const focusGoal = this.menuIdle ? 2.4 : Math.max(1.0, this.camera.position.distanceTo(this.cam.look));
+    fx.focus += (focusGoal - fx.focus) * (1 - Math.exp(-dt * 3));
+    fx.exposure = this.menuIdle ? 1.2 : 1.1;
+
     this.room.lamps.visible = this.camMode !== 'topo' || this.menuIdle;
     if (this.room.neonMat) {
       const flick = Math.sin(time * 31.0) * Math.sin(time * 7.3) * 0.04;
@@ -510,6 +650,6 @@ export class Scene3D {
   }
 
   render() {
-    this.renderer.render(this.scene, this.camera);
+    this.fx.render();
   }
 }

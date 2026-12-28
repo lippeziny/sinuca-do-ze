@@ -57,6 +57,9 @@ export function settingsScreen(v) {
   ${seg('cfg:vibrate', [['on', 'Ligada'], ['off', 'Desligada']], c.vibrate ? 'on' : 'off')}
   <h3>Seu nome (LAN)</h3>
   <div class="field"><input id="set-name" maxlength="12" value="${esc(c.name || 'Você')}" placeholder="Seu nome"></div>
+  <h3>Cidade (semente)</h3>
+  <div class="field"><input id="set-seed" type="number" inputmode="numeric" min="1" max="999999" value="${(c.seed | 0) || 7}"></div>
+  <button class="btn" data-act="regen">Gerar outra cidade</button>
   <button class="btn big accent" data-act="back">Voltar</button>`;
 }
 

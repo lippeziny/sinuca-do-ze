@@ -2,6 +2,8 @@
 import * as P from '../app/src/main/assets/www/js/physics.js';
 import * as Ru from '../app/src/main/assets/www/js/rules.js';
 import * as C from '../app/src/main/assets/www/js/cpu.js';
+import * as Pr from '../app/src/main/assets/www/js/proc.js';
+import * as THREE from '../app/src/main/assets/www/js/three.module.min.js';
 
 let pass = 0, fail = 0;
 const fails = [];
@@ -311,6 +313,59 @@ function run(balls, maxT = 30) {
   // ball in hand search after an open shot
   const pl2 = C.planPlacement(m, cue, 'medio');
   ok(Ru.cueSpotValid(m, pl2.x, pl2.y), 'cpu: in-hand placement valid');
+}
+
+// ---------- 12. procedural toolkit (proc.js) ----------
+{
+  const a = Pr.rng(42), b = Pr.rng(42), c = Pr.rng(43);
+  const sa = [a(), a(), a()], sb = [b(), b(), b()], sc = [c(), c(), c()];
+  ok(sa.every((v, i) => v === sb[i]), 'proc: rng same seed repeats');
+  ok(sa.some((v, i) => v !== sc[i]), 'proc: rng different seed differs');
+  ok(sa.every(v => v >= 0 && v < 1), 'proc: rng in [0,1)');
+  const f1 = Pr.fbm2(3.7, -1.2, { seed: 9 }), f2 = Pr.fbm2(3.7, -1.2, { seed: 9 });
+  ok(f1 === f2 && Number.isFinite(f1), 'proc: fbm2 deterministic');
+  ok(Pr.hash2(5, -3, 1) === Pr.hash2(5, -3, 1) && Pr.hash2(5, 3, 1) !== Pr.hash2(5, -3, 1), 'proc: hash2 stable');
+
+  const tile = { u0: 0.25, u1: 0.5, v0: 0.5, v1: 0.75 };
+  const mb = new Pr.MeshBuilder();
+  mb.box(3, 2, 1, 0, 0, 0, { tile, skipBottom: true, T: 100 });
+  ok(mb.count === 20, 'proc: MeshBuilder box skipBottom = 5 cells (' + mb.count + ' verts)');
+  ok(mb.u.every((v, i) => {
+    const q = i % 2 === 0 ? [tile.u0, tile.u1] : [tile.v0, tile.v1];
+    return v >= q[0] - 1e-9 && v <= q[1] + 1e-9;
+  }), 'proc: MeshBuilder UVs inside tile');
+
+  const geo = mb.toGeometry();
+  const orig = geo.attributes.position.array.slice();
+  const scale = Pr.quantizeGeometry(geo);
+  ok(geo.attributes.position.array instanceof Int16Array, 'proc: quantized position Int16');
+  ok(geo.attributes.normal.array instanceof Int8Array, 'proc: quantized normal Int8');
+  ok(geo.attributes.uv.array instanceof Uint16Array, 'proc: quantized uv Uint16');
+  let maxErr = 0;
+  const qp = geo.attributes.position.array;
+  for (let i = 0; i < orig.length; i++) maxErr = Math.max(maxErr, Math.abs(qp[i] * scale - orig[i]));
+  ok(scale > 0 && maxErr <= scale * 0.51, 'proc: quantized positions reconstruct');
+
+  const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+  cam.position.set(0, 0, 5); cam.lookAt(0, 0, 0);
+  cam.updateMatrixWorld(true); cam.updateProjectionMatrix();
+  const wall = new THREE.Box3(new THREE.Vector3(-2, -2, -2), new THREE.Vector3(2, 2, 0));
+  const o1 = new THREE.Object3D(), o2 = new THREE.Object3D();
+  const n = Pr.occlusionCull(cam, [wall], [
+    { object: o1, sphere: new THREE.Sphere(new THREE.Vector3(0, 0, -4), 0.3) },
+    { object: o2, sphere: new THREE.Sphere(new THREE.Vector3(0, 0, -1.0), 0.3) },
+  ]);
+  ok(n === 1 && o1.visible === false, 'proc: occluded object hidden');
+  ok(o2.visible === true, 'proc: object in front of wall stays visible');
+
+  const kept = new THREE.Texture(); let keptDisp = 0, goneDisp = 0;
+  kept.userData.keep = true; kept.dispose = () => { keptDisp++; };
+  const gone = new THREE.Texture(); gone.dispose = () => { goneDisp++; };
+  const m1 = new THREE.MeshBasicMaterial({ map: kept }), m2 = new THREE.MeshBasicMaterial({ map: gone });
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(), m1), new THREE.Mesh(new THREE.BoxGeometry(), m2));
+  Pr.disposeObject(g);
+  ok(keptDisp === 0 && goneDisp === 1, 'proc: disposeObject keeps shared textures');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

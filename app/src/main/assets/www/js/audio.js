@@ -53,6 +53,78 @@ export class Sfx {
     lg.gain.value = 0.018;
     lfo.connect(lg); lg.connect(g.gain);
     lfo.start();
+    // rain hiss on the windows
+    const rn = this.ctx.createBufferSource();
+    rn.buffer = this.noiseBuf; rn.loop = true;
+    const rhp = this.ctx.createBiquadFilter();
+    rhp.type = 'highpass'; rhp.frequency.value = 3800;
+    const rg = this.ctx.createGain(); rg.gain.value = 0.011;
+    rn.connect(rhp); rhp.connect(rg); rg.connect(this.master);
+    rn.start();
+    // gusting wind on the street
+    const wn = this.ctx.createBufferSource();
+    wn.buffer = this.noiseBuf; wn.loop = true;
+    const wbp = this.ctx.createBiquadFilter();
+    wbp.type = 'bandpass'; wbp.frequency.value = 480; wbp.Q.value = 0.8;
+    const wg = this.ctx.createGain(); wg.gain.value = 0.016;
+    wn.connect(wbp); wbp.connect(wg); wg.connect(this.master);
+    wn.start();
+    const wl = this.ctx.createOscillator(); wl.frequency.value = 0.09;
+    const wlg = this.ctx.createGain(); wlg.gain.value = 0.012;
+    wl.connect(wlg); wlg.connect(wg.gain); wl.start();
+    const wl2 = this.ctx.createOscillator(); wl2.frequency.value = 0.037;
+    const wlg2 = this.ctx.createGain(); wlg2.gain.value = 140;
+    wl2.connect(wlg2); wlg2.connect(wbp.frequency); wl2.start();
+  }
+
+  _panned(pan) {
+    if (this.ctx.createStereoPanner) {
+      const p = this.ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan || 0));
+      p.connect(this.master);
+      return p;
+    }
+    return this.master;
+  }
+
+  // car crossing outside: band-passed noise swelling past, panned left to right
+  passBy(pan = 0, speed = 7) {
+    if (!this.on || !this.ctx || this.ctx.state === 'suspended') return;
+    const t = this.ctx.currentTime, dur = 2.4;
+    const src = this.ctx.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
+    const f = this.ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.9;
+    const f0 = 150 + speed * 9;
+    f.frequency.setValueAtTime(f0, t);
+    f.frequency.exponentialRampToValueAtTime(f0 * 3.0, t + dur * 0.45);
+    f.frequency.exponentialRampToValueAtTime(f0, t + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.085, t + dur * 0.45);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const out = this._panned(pan);
+    src.connect(f); f.connect(g); g.connect(out);
+    src.start(t, Math.random() * 0.4); src.stop(t + dur + 0.05);
+  }
+
+  // gull cry: two descending chirps with a vibrato on pitch
+  gull(pan = 0) {
+    if (!this.on || !this.ctx || this.ctx.state === 'suspended') return;
+    const t = this.ctx.currentTime;
+    const out = this._panned(pan);
+    for (const [dt, base] of [[0, 1680], [0.34, 1520]]) {
+      const o = this.ctx.createOscillator(); o.type = 'triangle';
+      o.frequency.setValueAtTime(base, t + dt);
+      o.frequency.exponentialRampToValueAtTime(base * 1.22, t + dt + 0.08);
+      o.frequency.exponentialRampToValueAtTime(base * 0.62, t + dt + 0.3);
+      const v = this.ctx.createOscillator(); v.frequency.value = 26;
+      const vg = this.ctx.createGain(); vg.gain.value = 45;
+      v.connect(vg); vg.connect(o.frequency);
+      const g = this.ctx.createGain();
+      this._env(g, t + dt, 0.05, 0.035, 0.3);
+      o.connect(g); g.connect(out);
+      o.start(t + dt); o.stop(t + dt + 0.42);
+      v.start(t + dt); v.stop(t + dt + 0.42);
+    }
   }
 
   _env(gainNode, t0, attack, peak, dur) {

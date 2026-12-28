@@ -27,8 +27,14 @@ jobs:
 
       - name: JS syntax and physics tests
         run: |
-          for f in app/src/main/assets/www/js/{physics,rules,cpu,room,scene,audio,ui,game}.js; do node --check "$f"; done
+          for f in app/src/main/assets/www/js/{physics,rules,cpu,proc,fx,city,room,scene,audio,ui,game}.js; do node --check "$f"; done
           node test/run.mjs
+
+      - name: Bundle (esbuild, tree-shaken)
+        run: |
+          npm install --no-audit --no-fund
+          node build.mjs
+          test -s app/src/main/assets/www/js/app.bundle.js
 
       - name: Debug keystore cache
         uses: actions/cache@v4
