@@ -312,7 +312,7 @@ export function buildRoom(scene, renderer, opts = {}) {
   neon.position.set(0, 2.80, wz0 + 0.04);
   group.add(neon);
   out.neonMat = neonMat;
-  const neonLight = new THREE.PointLight(0x37e0c8, 2.6, 3.6, 1.8);
+  const neonLight = new THREE.PointLight(0x37e0c8, 1.3, 3.6, 1.8);
   neonLight.position.set(0, 2.76, -2.15);
   group.add(neonLight); out.lights.push(neonLight);
 
@@ -336,7 +336,7 @@ export function buildRoom(scene, renderer, opts = {}) {
     shaft.position.set(lx, 2.02 - 0.775, 0);
     shaft.renderOrder = 5;
     out.lamps.add(shaft);
-    const pl = new THREE.PointLight(0xffd7a0, 2.4, 4.5, 1.8);
+    const pl = new THREE.PointLight(0xffd7a0, 1.1, 4.5, 1.8);
     pl.position.set(lx, 1.97, 0);
     group.add(pl);
     out.lampLights.push(pl);
@@ -345,7 +345,7 @@ export function buildRoom(scene, renderer, opts = {}) {
   group.add(out.lamps);
 
   // ---- main table spotlight (single shadow caster, PCSS) ----
-  const spot = new THREE.SpotLight(0xfff0d2, 75, 7.5, 1.0, 0.65, 1.7);
+  const spot = new THREE.SpotLight(0xfff0d2, 14, 7.5, 1.0, 0.65, 1.7);
   spot.position.set(0.02, TABLE_Y + 2.25, -0.02);
   spot.target.position.set(0, TABLE_Y, 0);
   spot.castShadow = true;
@@ -358,12 +358,12 @@ export function buildRoom(scene, renderer, opts = {}) {
   group.add(spot.target);
   out.lights.push(spot);
 
-  const barLight = new THREE.PointLight(0xff9c55, 5.5, 5, 1.8);
+  const barLight = new THREE.PointLight(0xff9c55, 2.0, 5, 1.8);
   barLight.position.set(0, 2.45, -2.0);
   group.add(barLight);
   out.lights.push(barLight);
 
-  const hemi = new THREE.HemisphereLight(0xffe2bd, 0x20130b, 0.5);
+  const hemi = new THREE.HemisphereLight(0xffe2bd, 0x20130b, 0.32);
   group.add(hemi);
   out.lights.push(hemi);
 
@@ -450,8 +450,8 @@ export function buildRoom(scene, renderer, opts = {}) {
 export function buildTable(scene) {
   const g = new THREE.Group();
   scene.add(g);
-  const railMat = wood(0x5b3316, 0.42);
-  const darkWood = wood(0x2e190c, 0.55);
+  const railMat = wood(0x5b3316, 0.62);
+  const darkWood = wood(0x2e190c, 0.7);
 
   const clothMat = new THREE.MeshStandardMaterial({ map: clothTexture(), roughness: 0.95, metalness: 0 });
   const cloth = new THREE.Mesh(new THREE.BoxGeometry(L, 0.03, W), clothMat);

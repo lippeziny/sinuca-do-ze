@@ -9,9 +9,9 @@ import { Sfx } from './audio.js';
 const $ = id => document.getElementById(id);
 const CPU_CUE = 'casa';
 const CPU_CUE_OBJ = RU.getCue(CPU_CUE);
-const CAM_ORDER = ['mesa', 'topo', 'jogador'];
+const CAM_ORDER = ['mesa', 'topo', 'jogador', 'passeio'];
 const ASSIST_ORDER = ['normal', 'reduzida', 'dificil'];
-const CAM_LABEL = { mesa: 'Mesa', topo: 'Topo', jogador: 'Jogador' };
+const CAM_LABEL = { mesa: 'Mesa', topo: 'Topo', jogador: 'Jogador', passeio: 'Andar' };
 const ASSIST_LABEL = { normal: 'Normal', reduzida: 'Reduzida', dificil: 'Difícil' };
 const LS_KEY = 'sinuca-do-ze.settings';
 const LAN_PORT = 40777;
@@ -61,6 +61,7 @@ const G = {
   sim: null, cpuPhase: null, cpuTimer: 0,
   pendingSync: null, waitSync: null,
   drag: null, powerDrag: null, spinDrag: null,
+  walkMove: null, walkLook: null, ctlMode: 'none',
   pick: { mode: 'eightball' },
   tempNames: ['Você', 'Jogador 2'],
   result: null,
@@ -130,13 +131,18 @@ function updateHud() {
 }
 
 function setControls(mode) {
-  const aim = mode === 'aim', hand = mode === 'hand';
+  G.ctlMode = mode;
+  const walk = cfg.cam === 'passeio';
+  const aim = mode === 'aim' && !walk, hand = mode === 'hand';
   $('spin-box').classList.toggle('hide', !aim);
   $('power-box').classList.toggle('hide', !aim);
   $('nudge').classList.toggle('hide', !aim);
   const btn = $('btn-shoot');
-  btn.classList.toggle('hide', mode === 'none');
+  btn.classList.toggle('hide', mode === 'none' || (walk && mode === 'aim'));
   btn.textContent = hand ? 'PRONTO' : 'TACAR';
+  const showWalk = walk && G.match && G.state !== 'over';
+  $('walk-hint').classList.toggle('hide', !showWalk);
+  $('btn-walk-exit').classList.toggle('hide', !showWalk);
 }
 
 function syncPowerUi() {
@@ -238,6 +244,7 @@ function startGame(m, opts = {}) {
   G.sim = null; G.pendingSync = null; G.waitSync = null;
   G.cpuPhase = null; G.cpuTimer = 0;
   G.ballInHand = false; G.result = null; G.drag = null; G.powerDrag = null; G.spinDrag = null;
+  G.walkMove = null; G.walkLook = null;
   G.spinX = 0; G.spinY = 0;
   G.aim = { dx: 1, dy: 0, power: 0.55 };
   G.state = 'aiming';
@@ -245,6 +252,11 @@ function startGame(m, opts = {}) {
   if (scene) {
     scene.setMenuIdle(false);
     applyCfgToScene();
+    const list = m.mode === 'practice'
+      ? [{ name: m.players[0].name }, null]
+      : m.players.map(p => ({ name: p.name }));
+    scene.setPlayers(list, G.localIdx);
+    scene.setWalkInput(0, 0);
     scene.syncBalls(m.balls, 0);
   }
   drawSpinPad();
@@ -463,6 +475,7 @@ function showMenu() {
     scene.setAiming(false); scene.setBallInHand(false); scene.setHeadLine(false);
     applyCfgToScene();
     scene.setMenuIdle(true);
+    scene.setPlayers([], 0);
     scene.syncBalls(RU.rackBalls(), 0);
   }
   openScreen('menu', null);
@@ -478,7 +491,8 @@ function leaveToMenu() {
 
 function openPause() {
   if (!G.match || G.state === 'over') return;
-  G.drag = null;
+  G.drag = null; G.walkMove = null; G.walkLook = null;
+  if (scene) scene.setWalkInput(0, 0);
   openScreen('pause', null);
 }
 
@@ -486,6 +500,7 @@ function resumeGame() {
   closeScreen();
   applyCfgToScene();
   if (!G.match) { showMenu(); return; }
+  setControls(G.ctlMode || 'none');
   updateHud();
   if (G.state === 'aiming' && localHumanTurn() && !G.match.players[G.match.turn].cpu) {
     if (G.ballInHand) {
@@ -510,6 +525,7 @@ function goBack() {
     openScreen(prev, null);
     applyCfgToScene();
     if (G.match) {
+      setControls(G.ctlMode || 'none');
       updateHud();
       if (prev === 'pause' && G.state === 'aiming' && localHumanTurn() && !G.ballInHand && scene) {
         scene.setAiming(true);
@@ -661,8 +677,16 @@ function aimAtPoint(clientX, clientY) {
 
 function onCanvasDown(e) {
   if (sfx) sfx.unlock();
-  if (G.screen || !scene || !G.match || G.state !== 'aiming' || !localHumanTurn()) return;
+  if (G.screen || !scene || !G.match) return;
   e.preventDefault();
+  // first-person walk: left side of the screen moves, right side looks around
+  if (cfg.cam === 'passeio') {
+    if (e.clientX < window.innerWidth * 0.42) G.walkMove = { id: e.pointerId, x0: e.clientX, y0: e.clientY };
+    else G.walkLook = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    try { $('gl').setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    return;
+  }
+  if (G.state !== 'aiming' || !localHumanTurn()) return;
   const m = G.match, cue = m.balls[0];
   if (G.ballInHand) {
     const sp = scene.project(cue.x, cue.y);
@@ -674,11 +698,43 @@ function onCanvasDown(e) {
     if (pt) tryPlaceCue(pt);
     return;
   }
+  // touching the cue ball or the stick behind it grabs the cue: drag back for power, release to strike
+  const dl = Math.hypot(G.aim.dx, G.aim.dy) || 1;
+  const p0 = scene.project(cue.x, cue.y);
+  const aheadX = Math.max(0.04, Math.min(PH.L - 0.04, cue.x + (G.aim.dx / dl) * 0.55));
+  const aheadY = Math.max(0.04, Math.min(PH.W - 0.04, cue.y + (G.aim.dy / dl) * 0.55));
+  const pa = scene.project(aheadX, aheadY);
+  let bx = p0.x - pa.x, by = p0.y - pa.y;          // screen direction pointing back along the cue
+  const bl = Math.hypot(bx, by) || 1;
+  bx /= bl; by /= bl;
+  const t = Math.max(0, Math.min(bl * 1.3, (e.clientX - p0.x) * bx + (e.clientY - p0.y) * by));
+  const seg = Math.hypot(e.clientX - (p0.x + bx * t), e.clientY - (p0.y + by * t));
+  if (Math.hypot(e.clientX - p0.x, e.clientY - p0.y) < 56 || seg < 42) {
+    try { $('gl').setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    G.drag = {
+      kind: 'pull', id: e.pointerId, sx: e.clientX, sy: e.clientY,
+      startPower: G.aim.power, ax: bx, ay: by, proj: 0,
+      dist: Math.max(90, bl * 1.05),
+    };
+    return;
+  }
   try { $('gl').setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   G.drag = { kind: 'aim', id: e.pointerId };
   aimAtPoint(e.clientX, e.clientY);
 }
 function onWindowMove(e) {
+  if (cfg.cam === 'passeio' && scene && G.match && !G.screen) {
+    if (G.walkMove && e.pointerId === G.walkMove.id) {
+      const mx = Math.max(-1, Math.min(1, (e.clientX - G.walkMove.x0) / 64));
+      const my = Math.max(-1, Math.min(1, (e.clientY - G.walkMove.y0) / 64));
+      scene.setWalkInput(mx, my);
+      e.preventDefault();
+    } else if (G.walkLook && e.pointerId === G.walkLook.id) {
+      scene.walkLook(e.clientX - G.walkLook.x, e.clientY - G.walkLook.y);
+      G.walkLook.x = e.clientX; G.walkLook.y = e.clientY;
+      e.preventDefault();
+    }
+  }
   if (G.drag && e.pointerId === G.drag.id && scene && G.match && G.state === 'aiming') {
     if (G.drag.kind === 'cue') {
       if (G.ballInHand) {
@@ -687,13 +743,30 @@ function onWindowMove(e) {
       }
     } else if (G.drag.kind === 'aim' && !G.ballInHand) {
       aimAtPoint(e.clientX, e.clientY);
+    } else if (G.drag.kind === 'pull' && !G.ballInHand) {
+      const d = G.drag;
+      const proj = (e.clientX - d.sx) * d.ax + (e.clientY - d.sy) * d.ay;
+      d.proj = proj;
+      const pw = Math.max(0.04, Math.min(1, d.startPower + proj / d.dist));
+      if (Math.abs(pw - G.aim.power) > 0.003) { G.aim.power = pw; syncPowerUi(); refreshAim(); }
     }
   }
   if (G.powerDrag === e.pointerId) powerFromEvent(e);
   if (G.spinDrag === e.pointerId) spinFromEvent(e);
 }
 function onWindowUp(e) {
-  if (G.drag && e.pointerId === G.drag.id) G.drag = null;
+  if (G.walkMove && e.pointerId === G.walkMove.id) {
+    G.walkMove = null;
+    if (scene) scene.setWalkInput(0, 0);
+  }
+  if (G.walkLook && e.pointerId === G.walkLook.id) G.walkLook = null;
+  if (G.drag && e.pointerId === G.drag.id) {
+    const d = G.drag; G.drag = null;
+    if (d.kind === 'pull' && e.type !== 'pointercancel' && d.proj > 12
+      && G.state === 'aiming' && !G.ballInHand && localHumanTurn() && !G.screen) {
+      shoot();
+    }
+  }
   if (G.powerDrag === e.pointerId) G.powerDrag = null;
   if (G.spinDrag === e.pointerId) G.spinDrag = null;
 }
@@ -1034,7 +1107,17 @@ function bindUi() {
   $('btn-cam').addEventListener('click', () => {
     cfg.cam = CAM_ORDER[(CAM_ORDER.indexOf(cfg.cam) + 1) % CAM_ORDER.length];
     saveCfg();
-    if (scene) scene.setCameraMode(cfg.cam);
+    G.drag = null; G.walkMove = null; G.walkLook = null;
+    if (scene) { scene.setCameraMode(cfg.cam); scene.setWalkInput(0, 0); }
+    setControls(G.ctlMode || 'none');
+    updateHud();
+  });
+  $('btn-walk-exit').addEventListener('click', () => {
+    cfg.cam = 'mesa';
+    saveCfg();
+    G.drag = null; G.walkMove = null; G.walkLook = null;
+    if (scene) { scene.setCameraMode('mesa'); scene.setWalkInput(0, 0); }
+    setControls(G.ctlMode || 'none');
     updateHud();
   });
   $('btn-assist').addEventListener('click', () => {

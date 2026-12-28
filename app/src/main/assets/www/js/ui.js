@@ -4,7 +4,7 @@ const seg = (kind, opts, value) => `<div class="seg">${opts.map(([v, label]) =>
   `<button class="${v === value ? 'on' : ''}" data-act="${kind}:${v}">${label}</button>`).join('')}</div>`;
 
 const ASSIST = [['normal', 'Normal'], ['reduzida', 'Reduzida'], ['dificil', 'Difícil']];
-const CAM = [['mesa', 'Mesa'], ['topo', 'Topo'], ['jogador', 'Jogador']];
+const CAM = [['mesa', 'Mesa'], ['topo', 'Topo'], ['jogador', 'Jogador'], ['passeio', 'Andar']];
 const MODE = [['eightball', '8-ball'], ['points', 'Pontos'], ['practice', 'Prática']];
 const CPU = [['facil', 'Novato'], ['medio', 'Botequeiro'], ['dificil', 'Mestre']];
 const CUE_LABELS = {
@@ -68,12 +68,13 @@ export function helpScreen() {
   <h2>Como jogar</h2>
   <div class="help">
     <p><b>Mirar:</b> toque na mesa — a branca aponta para o ponto tocado. Arraste para ajustar.</p>
-    <p><b>Força:</b> arraste a barra vertical à direita (de baixo para cima).</p>
+    <p><b>Puxar o taco:</b> toque na bola branca ou no taco e arraste para trás; solte para bater. Quanto mais puxa, mais forte.</p>
+    <p><b>Força:</b> arraste a barra vertical à direita (de baixo para cima) ou use o puxador do taco.</p>
     <p><b>Efeito:</b> arraste o ponto dentro da bola no canto inferior esquerdo. "centro" zera.</p>
     <p><b>Ajuste fino:</b> setas ◀ ▶ giram a mira em passos curtos.</p>
     <p><b>Tacar:</b> botão TACAR.</p>
     <p><b>Bola na mão:</b> toque ou arraste a branca para um lugar livre; depois PRONTO.</p>
-    <p><b>Câmera:</b> botão no topo alterna Mesa / Topo / Jogador.</p>
+    <p><b>Câmera:</b> botão no topo alterna Mesa / Topo / Jogador / Andar (1ª pessoa). No modo Andar, arraste a metade esquerda para andar e a direita para olhar; o botão MESA volta a jogar.</p>
     <p><b>Mira:</b> Normal (trajetória + bola fantasma + setas de saída), Reduzida (só até o impacto), Difícil (sem ajuda).</p>
     <p><b>Modos:</b> Prática livre; Pontos (1 ponto por bola, falta passa a vez); 8-ball (regras WPA simplificadas, bola na mão após falta, 8 só no fim).</p>
     <p><b>Tacos:</b> Casa (equilibrado), Jatobá (força), Efeito (mais efeito).</p>

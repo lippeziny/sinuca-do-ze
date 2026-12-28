@@ -98,7 +98,8 @@ void main() {
 const FINAL_FRAG = `
 varying vec2 vUv;
 uniform sampler2D tScene, tDepth, tBloom, tDof, tAO, tVel;
-uniform float uHasVel, uNear, uFar, uFocus, uDofScale, uBloom, uAO, uExposure, uVelStr, uTime, uGrain, uVignette;
+uniform float uHasVel, uNear, uFar, uFocus, uDofScale, uBloom, uAO, uExposure, uVelStr, uTime, uGrain, uVignette, uSharp;
+uniform vec2 uTexel;
 ${LINZ}
 void main() {
   vec2 uv = vUv;
@@ -117,6 +118,14 @@ void main() {
   float coc = clamp(abs(z - uFocus) / (z + uFocus) * uDofScale, 0.0, 1.0);
   vec3 blur = texture2D(tDof, uv).rgb;
   col = mix(col, blur, smoothstep(0.15, 0.9, coc));
+  if (uSharp > 0.001) {
+    vec3 nb = col;
+    nb += texture2D(tScene, clamp(uv + vec2(uTexel.x, 0.0), 0.0, 1.0)).rgb;
+    nb += texture2D(tScene, clamp(uv - vec2(uTexel.x, 0.0), 0.0, 1.0)).rgb;
+    nb += texture2D(tScene, clamp(uv + vec2(0.0, uTexel.y), 0.0, 1.0)).rgb;
+    nb += texture2D(tScene, clamp(uv - vec2(0.0, uTexel.y), 0.0, 1.0)).rgb;
+    col = max(col + (col * 5.0 - nb) * (uSharp * 0.25), vec3(0.0));
+  }
   col *= mix(1.0, texture2D(tAO, uv).r, uAO);
   col += texture2D(tBloom, uv).rgb * uBloom;
   col *= uExposure;
@@ -249,13 +258,14 @@ export class PostFX {
     this.useVel = this.hdr;
     this.w = 0; this.h = 0; this.time = 0;
     this.focus = 2.0;
-    this.exposure = 1.12;
-    this.bloom = 0.5;
-    this.aoStrength = 0.8;
-    this.grain = 0.028;
-    this.vignette = 0.6;
-    this.dofScale = 1.6;
-    this.velStrength = 0.6;
+    this.exposure = 1.0;
+    this.bloom = 0.16;
+    this.aoStrength = 0.5;
+    this.grain = 0.012;
+    this.vignette = 0.35;
+    this.dofScale = 0;          // no depth-of-field blur: table and balls must read crisp
+    this.velStrength = 0.45;
+    this.sharp = 0.5;
     this.refraction = false;
     this.movers = [];
     this.prevVP = new THREE.Matrix4();
@@ -280,7 +290,7 @@ export class PostFX {
     });
 
     this.copyMat = mat(COPY_FRAG, { tSrc: { value: null } });
-    this.brightMat = mat(BRIGHT_FRAG, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uThreshold: { value: 0.85 } });
+    this.brightMat = mat(BRIGHT_FRAG, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uThreshold: { value: 1.0 } });
     this.blurMat = mat(BLUR_FRAG, { tSrc: { value: null }, uDir: { value: new THREE.Vector2() } });
     this.downMat = mat(DOWN_FRAG, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } });
     this.aoMat = mat(AO_FRAG, {
@@ -291,8 +301,9 @@ export class PostFX {
       tScene: { value: null }, tDepth: { value: null }, tBloom: { value: null }, tDof: { value: null },
       tAO: { value: null }, tVel: { value: null },
       uHasVel: { value: 0 }, uNear: { value: 0.04 }, uFar: { value: 140 },
-      uFocus: { value: 2 }, uDofScale: { value: 1.6 }, uBloom: { value: 0.5 }, uAO: { value: 0.8 },
-      uExposure: { value: 1.1 }, uVelStr: { value: 0.6 }, uTime: { value: 0 }, uGrain: { value: 0.028 }, uVignette: { value: 0.6 },
+      uFocus: { value: 2 }, uDofScale: { value: 0 }, uBloom: { value: 0.16 }, uAO: { value: 0.5 },
+      uExposure: { value: 1.0 }, uVelStr: { value: 0.45 }, uTime: { value: 0 }, uGrain: { value: 0.012 }, uVignette: { value: 0.35 },
+      uTexel: { value: new THREE.Vector2(1, 1) }, uSharp: { value: 0.5 },
     });
     this.fxaaMat = mat(FXAA_FRAG, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } });
 
@@ -465,6 +476,8 @@ export class PostFX {
     fu.uTime.value = this.time;
     fu.uGrain.value = this.grain;
     fu.uVignette.value = this.vignette;
+    fu.uTexel.value.set(1 / this.w, 1 / this.h);
+    fu.uSharp.value = this.sharp;
     this._quad(this.finalMat, this.rtFinal);
 
     // FXAA -> screen

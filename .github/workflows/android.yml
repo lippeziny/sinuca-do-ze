@@ -27,7 +27,7 @@ jobs:
 
       - name: JS syntax and physics tests
         run: |
-          for f in app/src/main/assets/www/js/{physics,rules,cpu,proc,fx,city,room,scene,audio,ui,game}.js; do node --check "$f"; done
+          for f in app/src/main/assets/www/js/{physics,rules,cpu,proc,fx,city,room,actors,scene,audio,ui,game}.js; do node --check "$f"; done
           node test/run.mjs
 
       - name: Bundle (esbuild, tree-shaken)

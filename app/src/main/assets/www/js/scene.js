@@ -5,6 +5,7 @@ import { TABLE_Y, FRAME, wx, wz, buildRoom, buildTable } from './room.js';
 import { buildTrimAtlas, makeSharedTextures, buildSky, disposeObject } from './proc.js';
 import { buildCity } from './city.js';
 import { PostFX } from './fx.js';
+import { makeAvatar, AVATAR_SLOTS } from './actors.js';
 
 // PCSS: replace three's PCF-soft branch with a blocker search + variable penumbra. Runs before any material compiles.
 let _pcssOn = false;
@@ -175,9 +176,17 @@ export class Scene3D {
     this.shared = makeSharedTextures();
     this.fx = new PostFX(this.renderer, this.scene, this.camera);
     this.fx.refraction = true;
+    this.fx.dofScale = 0; this.fx.bloom = 0.16; this.fx.aoStrength = 0.5; this.fx.grain = 0.012;
+    this.fx.vignette = 0.35; this.fx.velStrength = 0.45; this.fx.sharp = 0.5; this.fx.exposure = 1.0;
     this._ballVelGeo = new THREE.SphereGeometry(R, 8, 6);
     this._carVelGeo = new THREE.BoxGeometry(4.4, 1.5, 1.9);
     this.onCityEvent = null;
+    this.walk = { x: 0, z: 2.95, yaw: 0, pitch: -0.10, inX: 0, inY: 0, bob: 0, bobAmp: 0, eye: 1.62 };
+    this.walkBlocks = [
+      { x0: -1.75, x1: 1.75, z0: -1.10, z1: 1.10 },   // table outer + body margin
+      { x0: -2.30, x1: 2.30, z0: -2.60, z1: -0.92 },  // bar counter + stools
+    ];
+    this.avatars = [];
     this.envRT = null; this.sky = null; this.atlas = null; this.room = null; this.city = null; this.sun = null;
 
     this.menuIdle = false;
@@ -210,12 +219,12 @@ export class Scene3D {
       this.envRT = pm.fromEquirectangular(this.sky.texture);
       pm.dispose();
       scene.environment = this.envRT.texture;
-      scene.environmentIntensity = 0.5;
+      scene.environmentIntensity = 0.35;
     } catch (e) { this.envRT = null; scene.environment = null; }
     scene.background = this.sky.texture;
     scene.fog = new THREE.FogExp2(this.sky.fogColor.getHex(), 0.013);
 
-    const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5);
     sun.color.setRGB(this.sky.sunColor[0], this.sky.sunColor[1], this.sky.sunColor[2]);
     sun.position.copy(this.sky.sunDir).multiplyScalar(60);
     this.sun = sun;
@@ -268,7 +277,7 @@ export class Scene3D {
     this.ballViews = [];
     for (let id = 0; id < 16; id++) {
       const mat = new THREE.MeshPhysicalMaterial({
-        map: ballTexture(id), roughness: 0.2, metalness: 0, clearcoat: 0.85, clearcoatRoughness: 0.15,
+        map: ballTexture(id), roughness: 0.3, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.28, envMapIntensity: 0.35,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = true;
@@ -422,7 +431,11 @@ export class Scene3D {
     this.topoDist = Math.max(d1, d2, 2.2);
   }
 
-  setCameraMode(mode) { this.camMode = mode; }
+  setCameraMode(mode) {
+    if (mode === this.camMode) return;
+    this.camMode = mode;
+    this.walk.inX = 0; this.walk.inY = 0;
+  }
   setMenuIdle(v) { this.menuIdle = v; }
   setAiming(active) {
     this.aimActive = active;
@@ -431,7 +444,56 @@ export class Scene3D {
   setAimState(s) { this.aimState = s; }
   setBallInHand(v) { this.handOn = v; this.handRing.visible = v; }
   setHeadLine(v) { this.headOn = v; this.table.headLine.visible = v; }
-  strike() { this.strikeAnim = { t: 0 }; }
+  strike() { this.strikeAnim = { t: 0, from: this._cuePull || 0.5 }; }
+
+  // ---- 3D player avatars around the table ----
+  setPlayers(list, localIdx = 0) {
+    for (const av of this.avatars) { this.scene.remove(av.group); disposeObject(av.group); }
+    this.avatars = [];
+    const arr = Array.isArray(list) ? list : [];
+    const styles = [
+      { shirt: 0x2d6ea3, pants: 0x262a31, skin: 0xc58b5e, hair: 0x231710 },
+      { shirt: 0xa63c2c, pants: 0x322b22, skin: 0x8f5d3a, hair: 0x120e0b },
+    ];
+    const localP = arr[localIdx];
+    if (localP && localP.name) this._addAvatar('local', localP, localIdx, true, styles);
+    for (let i = 0; i < arr.length; i++) {
+      const p = arr[i];
+      if (i === localIdx || !p || !p.name) continue;
+      this._addAvatar('other', p, i, false, styles);
+      break;
+    }
+  }
+
+  _addAvatar(slot, p, idx, isLocal, styles) {
+    const s = AVATAR_SLOTS[slot];
+    const av = makeAvatar({ name: p.name, ...styles[idx % 2] });
+    av.group.position.set(s.x, 0, s.z);
+    const tz = slot === 'other' ? 0.4 : 0.2;
+    av.yaw = Math.atan2(-s.x, tz - s.z);
+    av.group.rotation.y = av.yaw;
+    av.isLocal = isLocal;
+    av.phase = this.avatars.length * 1.7;
+    this.scene.add(av.group);
+    this.avatars.push(av);
+  }
+
+  // ---- first-person walk (camMode 'passeio') ----
+  setWalkInput(x, y) { this.walk.inX = Math.max(-1, Math.min(1, x)); this.walk.inY = Math.max(-1, Math.min(1, y)); }
+  walkLook(dx, dy) {
+    this.walk.yaw -= dx * 0.0042;
+    this.walk.pitch = Math.max(-1.15, Math.min(1.15, this.walk.pitch - dy * 0.0034));
+  }
+  _walkFree(x, z) {
+    if (x < -5.12 || x > 5.12 || z < -2.08 || z > 3.55) return false;
+    for (const b of this.walkBlocks) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) return false;
+    return true;
+  }
+  _walkMove(dx, dz) {
+    const w = this.walk;
+    if (this._walkFree(w.x + dx, w.z)) w.x += dx;
+    if (this._walkFree(w.x, w.z + dz)) w.z += dz;
+  }
 
   // Draws the aim prediction. pred = predictRay() output or null.
   setPrediction(pred, assistLevel) {
@@ -512,6 +574,15 @@ export class Scene3D {
   _desiredCamera() {
     const d = this._d;
     d.up.set(0, 1, 0);
+    if (this.camMode === 'passeio' && !this.menuIdle) {
+      const w = this.walk;
+      const cp = Math.cos(w.pitch);
+      const ey = w.eye + Math.sin(w.bob * 2) * 0.018 * w.bobAmp;
+      d.pos.set(w.x, ey, w.z);
+      d.look.set(w.x - Math.sin(w.yaw) * cp, ey + Math.sin(w.pitch), w.z - Math.cos(w.yaw) * cp);
+      d.fov = 64;
+      return d;
+    }
     if (this.menuIdle) {
       const a = this.time * 0.11;
       d.pos.set(Math.sin(a) * 1.0, TABLE_Y + 1.78, 1.42 + Math.cos(a) * 0.16);
@@ -543,24 +614,32 @@ export class Scene3D {
   _updateCue(dt) {
     const s = this.aimState;
     const on = (this.aimActive || this.strikeAnim) && s;
-    if (!on || !this.camMode || this.camMode === 'jogador') {
+    if (!on) {
       this.cueGroup.visible = false;
-      if (this.strikeAnim) this.strikeAnim.t += dt;
-      if (this.strikeAnim && this.strikeAnim.t > 0.09) this.strikeAnim = null;
+      if (this.strikeAnim) {
+        this.strikeAnim.t += dt;
+        if (this.strikeAnim.t > 0.09) this.strikeAnim = null;
+      }
       return;
     }
+    if (this._cuePull == null) this._cuePull = s.pull || 0;
+    if (this.aimActive) this._cuePull += ((s.pull || 0) - this._cuePull) * (1 - Math.exp(-dt * 16));
     const dl = Math.hypot(s.dx, s.dy) || 1;
-    const dx = s.dx / dl, dy = s.dy / dl;
-    const wdx = dx, wdz = -dy;
+    const wdx = s.dx / dl, wdz = -s.dy / dl;
     const bx = wx(s.bx), bz = wz(s.by);
-    let gap = 0.012 + s.pull * 0.26;
+    // Tip sits behind the cue ball on the aim line; pulling back moves it further behind.
+    let gap = 0.014 + this._cuePull * 0.36;
     if (this.strikeAnim) {
       this.strikeAnim.t += dt;
-      const k = Math.min(1, this.strikeAnim.t / 0.065);
-      gap += k * k * 0.17;
-      if (this.strikeAnim.t > 0.085 && !this.aimActive) this.strikeAnim = null;
+      const k = Math.min(1, this.strikeAnim.t / 0.07);
+      const e = 1 - (1 - k) * (1 - k);        // ease-out thrust into the ball
+      gap = 0.004 + this.strikeAnim.from * 0.36 * (1 - e);
+      if (this.strikeAnim.t > 0.11) {
+        this.strikeAnim = null;
+        if (!this.aimActive) { this.cueGroup.visible = false; return; }
+      }
     }
-    this.cueGroup.position.set(bx + wdx * (R + gap), TABLE_Y + R * 0.92, bz + wdz * (R + gap));
+    this.cueGroup.position.set(bx - wdx * (R + gap), TABLE_Y + R * 0.92, bz - wdz * (R + gap));
     _q1.setFromUnitVectors(X_AXIS, _dir.set(wdx, 0, wdz));
     _q2.setFromAxisAngle(Z_AXIS, -0.075);
     this.cueGroup.quaternion.copy(_q1).multiply(_q2);
@@ -597,8 +676,22 @@ export class Scene3D {
 
   update(dt, time) {
     this.time = time;
+    if (this.camMode === 'passeio' && !this.menuIdle) {
+      const w = this.walk;
+      const mag = Math.min(1, Math.hypot(w.inX, w.inY));
+      if (mag > 0.05) {
+        const nx = w.inX / mag, ny = w.inY / mag;
+        const fwd = -ny, str = nx, sp = 2.15 * dt;
+        const sy = Math.sin(w.yaw), cy = Math.cos(w.yaw);
+        this._walkMove((-sy * fwd + cy * str) * sp, (-cy * fwd - sy * str) * sp);
+        w.bob += dt * 9.0 * mag;
+      }
+      w.bobAmp += (mag - w.bobAmp) * (1 - Math.exp(-dt * 8));
+    } else {
+      this.walk.bobAmp *= 0.85;
+    }
     const d = this._desiredCamera();
-    const k = 1 - Math.exp(-dt * (this.menuIdle ? 2.6 : 7));
+    const k = 1 - Math.exp(-dt * (this.menuIdle ? 2.6 : (this.camMode === 'passeio' ? 18 : 7)));
     this.cam.pos.lerp(d.pos, k);
     this.cam.look.lerp(d.look, k);
     this.cam.up.lerp(d.up, k).normalize();
@@ -622,7 +715,7 @@ export class Scene3D {
     fx.time = time;
     const focusGoal = this.menuIdle ? 2.4 : Math.max(1.0, this.camera.position.distanceTo(this.cam.look));
     fx.focus += (focusGoal - fx.focus) * (1 - Math.exp(-dt * 3));
-    fx.exposure = this.menuIdle ? 1.2 : 1.1;
+    fx.exposure = this.menuIdle ? 1.05 : 1.0;
 
     this.room.lamps.visible = this.camMode !== 'topo' || this.menuIdle;
     if (this.room.neonMat) {
@@ -630,8 +723,13 @@ export class Scene3D {
       const dip = Math.sin(time * 0.83) > 0.992 ? -0.3 : 0;
       this.room.neonMat.opacity = 0.92 + flick + dip;
     }
-    if (this.room.lampLights[0]) this.room.lampLights[0].intensity = 2.4 * (0.96 + 0.04 * Math.sin(time * 12.7));
+    if (this.room.lampLights[0]) this.room.lampLights[0].intensity = 1.1 * (0.96 + 0.04 * Math.sin(time * 12.7));
 
+    for (const av of this.avatars) {
+      av.group.visible = this.camMode === 'passeio' && !this.menuIdle && !av.isLocal;
+      av.group.position.y = Math.sin(time * 1.25 + av.phase) * 0.006;
+      av.group.rotation.y = av.yaw + Math.sin(time * 0.33 + av.phase) * 0.045;
+    }
     this._updateCue(dt);
     this._updateParticles(dt);
 
